@@ -1,5 +1,6 @@
 import os
 import sys
+from typing import final
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -43,31 +44,6 @@ available_functions = genai.types.Tool(
 )
 
 
-if sys.argv.__len__() == 1:
-    print("you must pass an argument")
-    exit(1)
-
-if sys.argv.__len__() == 3:
-    if sys.argv[2] == "--verbose":
-        verbose = True
-
-user_prompt = sys.argv[1]
-
-messages = [
-    genai.types.Content(role="user", parts=[
-                        genai.types.Part(text=user_prompt)]),
-]
-
-contents = client.models.generate_content(
-    model="gemini-2.0-flash-001", contents=messages, config=genai.types.GenerateContentConfig(tools=[available_functions], system_instruction=system_prompt))
-
-
-if verbose:
-    print("User prompt: " + user_prompt)
-    print("Prompt tokens: " + str(contents.usage_metadata.prompt_token_count))
-    print("Response tokens: " + str(contents.usage_metadata.candidates_token_count))
-
-
 def call_function(function_call_part, verbose=False):
     if verbose:
         print(
@@ -103,14 +79,49 @@ def call_function(function_call_part, verbose=False):
     )
 
 
-print(f"Function calls: {contents.function_calls}")
-print(f"Text response: {contents.text}")
-if contents.function_calls:
-    for function_call in contents.function_calls:
-        result = call_function(function_call, verbose)
-        if not result.parts[0].function_response.response:
-            raise Exception("Response missing")
-        if verbose:
-            print(f"-> {result.parts[0].function_response.response}")
-else:
-    print("No function calls were made my the LLM")
+if sys.argv.__len__() == 1:
+    print("you must pass an argument")
+    exit(1)
+
+if sys.argv.__len__() == 3:
+    if sys.argv[2] == "--verbose":
+        verbose = True
+
+user_prompt = sys.argv[1]
+
+messages = [
+    genai.types.Content(role="user", parts=[
+                        genai.types.Part(text=user_prompt)]),
+]
+
+for i in range(20):
+    try:
+        contents = client.models.generate_content(
+            model="gemini-2.0-flash-001", contents=messages, config=genai.types.GenerateContentConfig(tools=[available_functions], system_instruction=system_prompt))
+
+        final_answer = None
+        done = False
+        if contents.candidates:
+            for candidate in contents.candidates:
+                for part in candidate.content.parts:
+                    if part.text and part.function_call is None:
+                        final_answer = part.text
+
+                messages.append(candidate.content)
+
+        if contents.function_calls:
+            for function_call in contents.function_calls:
+                result = call_function(function_call, verbose)
+                if not result.parts[0].function_response.response:
+                    raise Exception("Response missing")
+
+                converted = types.Content(
+                    role="user", parts=[types.Part(text=str(result.parts[0].function_response.response))])
+                messages.append(converted)
+
+        if final_answer and not contents.function_calls:
+            print(f'Final response: {final_answer}')
+            break
+
+    except Exception as e:
+        print(f'Error: {e}')
